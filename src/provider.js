@@ -11,6 +11,14 @@ const snowflake = value => typeof value === 'string' && /^[1-9][0-9]{0,19}$/.tes
 const fail = () => new Error('Discord transport failed.');
 const mime = value => typeof value === 'string' && /^[a-zA-Z0-9!#$&^_.+-]+\/[a-zA-Z0-9!#$&^_.+-]+$/.test(value) && value.length <= 127;
 
+// Provider headers and message metadata can differ in case and parameters.
+// Only pass a validated type/subtype to the shared media checks.
+function incomingMime(value) {
+  if (typeof value !== 'string' || /[\u0000-\u001f\u007f]|\p{Surrogate}/u.test(value)) return undefined;
+  const type = value.split(';', 1)[0].trim();
+  return mime(type) ? type.toLowerCase() : undefined;
+}
+
 function validateMediaReply({media, text = ''} = {}) {
   if (!media || !channel.media.reply.includes(media.type) || !Buffer.isBuffer(media.data) || media.data.length < 1 || media.data.length > MAX_MEDIA) throw new Error('Discord media must contain 1 byte to 5 MiB.');
   if (!mime(media.mimeType) || typeof media.name !== 'string' || !media.name || media.name.length > 255 || /[\u0000-\u001f\u007f/\\]|\p{Surrogate}/u.test(media.name) || ['.', '..'].includes(media.name)) throw new Error('Discord media name or MIME type is invalid.');
@@ -155,7 +163,7 @@ export function createProvider({credentials, interaction, nativeVoice = false, s
             chunks.push(Buffer.from(value));
           }
           if (!length) throw fail();
-          return {data:Buffer.concat(chunks), mimeType:response.headers.get('content-type')?.split(';')[0]?.trim()};
+          return {data:Buffer.concat(chunks), mimeType:incomingMime(response.headers.get('content-type'))};
         } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
       } catch { throw fail(); }
       finally { clearTimeout(timer); deadline.abort(); }
@@ -196,9 +204,9 @@ export function createProvider({credentials, interaction, nativeVoice = false, s
     const text = typeof data.content === 'string' ? data.content : '';
     if (text.length > 20000 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]|\p{Surrogate}/u.test(text)) return;
     const attachments = Array.isArray(data.attachments) ? data.attachments.slice(0, 10).map(value => {
-      const mime = optionalMetadata(value?.content_type, 127);
-      const item = {kind:mime?.startsWith('image/') ? 'image' : mime?.startsWith('audio/') ? 'audio' : mime?.startsWith('video/') ? 'video' : 'file'};
-      if (mime) item.mimeType = mime;
+      const mimeType = incomingMime(value?.content_type);
+      const item = {kind:mimeType?.startsWith('image/') ? 'image' : mimeType?.startsWith('audio/') ? 'audio' : mimeType?.startsWith('video/') ? 'video' : 'file'};
+      if (mimeType) item.mimeType = mimeType;
       const name = optionalMetadata(value?.filename, 255);
       if (name) item.name = name;
       return item;
@@ -497,7 +505,9 @@ export function createProvider({credentials, interaction, nativeVoice = false, s
       const file = current.attachments.find(value => value?.id === ref.id);
       if (!file || !Number.isSafeInteger(file.size) || file.size < 1 || file.size > MAX_MEDIA) throw fail();
       const result = await download(attachmentUrl(file.url, target, ref.id));
-      return {...result, mimeType:mime(result.mimeType) && result.mimeType !== 'application/octet-stream' ? result.mimeType : mime(file.content_type) ? file.content_type : 'application/octet-stream', ...(item.name ? {name:item.name} : {})};
+      const mimeType = result.mimeType && result.mimeType !== 'application/octet-stream'
+        ? result.mimeType : incomingMime(file.content_type) ?? 'application/octet-stream';
+      return {...result, mimeType, ...(item.name ? {name:item.name} : {})};
     },
     async sendMediaReply({message, media, text = '', idempotencyKey, authorize = () => {}}) {
       binding(message);

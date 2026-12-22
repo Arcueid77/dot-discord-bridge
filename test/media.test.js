@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {setTimeout as delay} from 'node:timers/promises';
 import {createProvider} from '../src/provider.js';
 import {channel} from '../src/channel.js';
+import {validateMedia} from '@dot-bridge/core/channels/media.js';
 import {createHash} from 'node:crypto';
 
 test('revoked authorization blocks media and text before their final provider request',async t=>{
@@ -19,7 +20,7 @@ async function until(condition){for(let i=0;i<500;i++){if(condition())return;awa
 async function fixture(t,options={}){
   let socket, received;
   const calls=[],values=new Map();
-  const attachments=[
+  const attachments=options.message?.attachments??[
     {id:'4000',filename:'a.png',content_type:'image/png',size:4},
     {id:'4001',filename:'voice.ogg',content_type:'audio/ogg',size:4},
     {id:'4002',filename:'report.pdf',content_type:'application/pdf',size:4}
@@ -55,6 +56,29 @@ async function fixture(t,options={}){
   await until(()=>received);
   return {provider,message:received,calls,original};
 }
+
+test('Discord normalizes mixed-case downloads and refreshed metadata before core validation',async t=>{
+  let header='Application/PDF; charset=binary';
+  const message={attachments:[{id:'4002',filename:'report.pdf',content_type:'Application/PDF',size:4}]};
+  const fx=await fixture(t,{message,download:()=>new Response('DATA',{headers:{'content-type':header}})});
+  for(header of ['Application/PDF; charset=binary','Application/Octet-Stream']){
+    const pdf=await fx.provider.readAttachment({message:fx.message,attachmentIndex:0});
+    assert.equal(pdf.mimeType,'application/pdf');
+    validateMedia({...pdf,type:'file'});
+  }
+});
+
+test('Discord classifies mixed-case image, audio and video metadata before storing it',async t=>{
+  const message={attachments:['Image/PNG; charset=binary','AUDIO/Ogg','Video/MP4'].map((content_type,i)=>
+    ({id:String(4000+i),filename:'sample.bin',content_type,size:8}))};
+  const bytes=Buffer.from('89504e470d0a1a0a','hex');
+  const fx=await fixture(t,{message,download:()=>new Response(bytes,{headers:{'content-type':'APPLICATION/OCTET-STREAM'}})});
+  assert.deepEqual(fx.message.attachments.map(item=>[item.kind,item.mimeType]),
+    [['image','image/png'],['audio','audio/ogg'],['video','video/mp4']]);
+  const png=await fx.provider.readAttachment({message:fx.message,attachmentIndex:0});
+  validateMedia({...png,type:'image'});
+  assert.throws(()=>validateMedia({...png,type:'image',data:Buffer.from('not a PNG')}));
+});
 
 test('long answers use a single UTF-8 file reply with the same nonce and original message reference',async t=>{
   const fx=await fixture(t);
