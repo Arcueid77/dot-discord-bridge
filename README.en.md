@@ -14,6 +14,8 @@ A complete answer is bounded to 20,000 characters. Above 2000 native text charac
 
 Text attachments include bounded UTF-8/UTF-16 excerpts. Shared protected Linux processing can also extract PDF and Office text. Truncation is explicit and original bytes remain available. Optional local Whisper provides reference transcription; raw audio and transcripts remain separate. Audio replies use existing recordings.
 
+Use `get_discord_attachment` to read more text by `text_offset`, PDF pages or Office XML parts. With local Whisper enabled, use `start_ms` and `duration_ms` for audio. Keep the original `message_id` and `attachment_index` and pass every field from `next` into the next call. Stop when access expires or `next` is absent.
+
 ## Setup
 
 1. Create or reuse your application and Bot in [Discord Developer Portal](https://discord.com/developers/applications). Save the token privately.
